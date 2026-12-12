@@ -106,6 +106,8 @@ type statusPage struct {
 	Recent []dayGroup
 	// Maintenance holds the running and upcoming windows, soonest first.
 	Maintenance []maintenanceView
+
+	ReloadPaused bool
 }
 
 type maintenanceView struct {
@@ -530,6 +532,7 @@ func (s *Server) statusPage(r *http.Request, project store.Project) (statusPage,
 		Zone:     zone,
 		Images:   images,
 	}
+	page.ReloadPaused = r.URL.Query().Get("refresh") == "off"
 	page.ZoneName, page.Zones = choice.Name, zoneChoices(choice.Name, instanceZone(instance).Name)
 	// TZ carries a zone picked in the address into links.
 	if choice.Asked {

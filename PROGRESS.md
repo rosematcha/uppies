@@ -15,7 +15,11 @@ timeline view and public status pages for several projects from one install.
 go build ./... && go vet ./... && go test -race ./...
 ```
 
-Last run: 2026-12-05, build, vet and race tests passed for schema 38.
+Last run: 2026-12-12, build, vet and race tests passed with SQLite and Turso SQLite. The server database workflows were skipped because no disposable servers were available.
+
+- Pending checks now keep their retry interval after a reload. The engine regression reproduced a 55-second wait for a retry due in 15 seconds and now passes.
+- Status and monitor pages accept `?refresh=off`. The footer lets visitors pause or resume the default one-minute reload while retaining an explicit timezone. The regression failed before the change and passed after it. Chromium keyboard and WebKit no-script checks passed on a status page. Axe still flags the timer when enabled.
+- Setup and sign-in links below the form now sit in a footer landmark. Chromium's axe scan passed on setup. Both Compose files passed configuration checks. No deployment ran.
 
 ## Done and verified
 

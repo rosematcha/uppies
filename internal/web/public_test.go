@@ -56,6 +56,33 @@ func TestPageAnnouncementIsPinnedAndClearedThroughSettings(t *testing.T) {
 	}
 }
 
+func TestVisitorsCanPausePageReloads(t *testing.T) {
+	s := newSite(t)
+	ctx := t.Context()
+	project, err := s.store.CreateProject(ctx, "acme", "Acme", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	monitor, err := s.createShown(ctx, project, store.Monitor{
+		Name: "website", Kind: "http", Target: "https://example.com",
+		IntervalS: 60, TimeoutMs: 5000, RetryIntervalS: 20, RecoveryChecks: 2,
+	}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const refresh = `<meta http-equiv="refresh" content="60">`
+	for _, path := range []string{"/s/acme", fmt.Sprintf("/s/acme/monitors/%d", monitor)} {
+		_, live := s.get(t, s.anonymous, path+"?tz=UTC")
+		if !strings.Contains(live, refresh) || !strings.Contains(live, `href="?refresh=off&amp;tz=UTC"`) {
+			t.Errorf("%s should reload every minute and offer a pause link", path)
+		}
+		_, paused := s.get(t, s.anonymous, path+"?refresh=off&tz=UTC")
+		if strings.Contains(paused, refresh) || !strings.Contains(paused, `href="?refresh=on&amp;tz=UTC"`) {
+			t.Errorf("%s should stop reloading and keep the timezone on resume", path)
+		}
+	}
+}
+
 func TestPublicListRowsUseEachPagesUptimeHistory(t *testing.T) {
 	s := newSite(t)
 	ctx := t.Context()

@@ -184,6 +184,8 @@ type monitorPage struct {
 	State    string
 	Word     string
 	Detail   monitorDetail
+
+	ReloadPaused bool
 }
 
 // badgeKinds are what a component's 88x31 badge can show.
@@ -252,6 +254,7 @@ func (s *Server) handleMonitorPage(w http.ResponseWriter, r *http.Request) {
 		Chrome:  chrome{Title: m.Name + " · " + project.Name, Unbranded: !project.ShowPoweredBy, Favicon: s.projectFaviconAddress(r.Context(), project.Slug, images)},
 		Project: project, Monitor: m, Category: placed.Category, Images: images, Zone: zone, ZoneName: zoneName, Detail: detail,
 	}
+	page.ReloadPaused = r.URL.Query().Get("refresh") == "off"
 	page.State, page.Word = componentState(m)
 	if choice.Asked {
 		page.TZ = zoneName

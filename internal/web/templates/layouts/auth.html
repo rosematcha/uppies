@@ -6,7 +6,7 @@
   <p class="auth-brand">{{if .Chrome.Logo}}<img class="logo" src="/logo?v={{.Chrome.Logo}}" alt="">{{else}}{{template "status-icon" "check"}}{{end}}<span class="wordmark">{{or .Chrome.Brand "uppies"}}</span></p>
 {{template "main" .}}
 </main>
-<p class="auth-foot meta">{{if .Chrome.SignInLink}}<a href="/admin">sign in</a>{{else}}<a href="/">view the status pages</a>{{end}}</p>
+<footer class="auth-foot meta">{{if .Chrome.SignInLink}}<a href="/admin">sign in</a>{{else}}<a href="/">view the status pages</a>{{end}}</footer>
 </div>
 </body>
 {{end}}

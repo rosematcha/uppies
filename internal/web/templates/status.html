@@ -1,4 +1,4 @@
-{{define "head"}}<meta http-equiv="refresh" content="60">
+{{define "head"}}{{template "reload-head" .}}
 <link rel="stylesheet" href="/s/{{.Project.Slug}}/theme.css">{{end}}
 {{define "main"}}
 {{template "site-bar" (pair . "status")}}
@@ -85,13 +85,13 @@
   <details class="menu">
     <summary aria-describedby="zone-label">{{.ZoneName}}{{template "icon" "chevron-down"}}</summary>
     <ul class="menu-list">
-      {{range .Zones}}<li><a href="/s/{{$.Project.Slug}}?tz={{.}}"{{if eq . $.ZoneName}} aria-current="true"{{end}}>{{.}}</a></li>{{end}}
+      {{range .Zones}}<li><a href="/s/{{$.Project.Slug}}?tz={{.}}{{if $.ReloadPaused}}&amp;refresh=off{{end}}"{{if eq . $.ZoneName}} aria-current="true"{{end}}>{{.}}</a></li>{{end}}
     </ul>
   </details>
 </div>
 
 <footer class="page-foot meta">
   {{with .Project.FooterText}}<div class="md">{{markdown .}}</div>{{end}}
-  <p>this page reloads every minute.{{if .Project.ShowPoweredBy}} {{template "powered-by"}}{{end}}</p>
+  <p>{{template "reload-control" .}}{{if .Project.ShowPoweredBy}} {{template "powered-by"}}{{end}}</p>
 </footer>
 {{end}}

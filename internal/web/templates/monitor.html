@@ -1,4 +1,4 @@
-{{define "head"}}<meta http-equiv="refresh" content="60">
+{{define "head"}}{{template "reload-head" .}}
 <link rel="stylesheet" href="/s/{{.Project.Slug}}/theme.css">{{end}}
 {{define "main"}}
 {{template "site-bar" (pair . "monitor")}}
@@ -12,6 +12,6 @@
 </header>
 {{template "monitor-detail" (pair .Detail .Project.HistoryDays)}}
 <footer class="page-foot meta">
-  <p>times are shown in {{.ZoneName}}. this page reloads every minute.{{if .Project.ShowPoweredBy}} {{template "powered-by"}}{{end}}</p>
+  <p>times are shown in {{.ZoneName}}. {{template "reload-control" .}}{{if .Project.ShowPoweredBy}} {{template "powered-by"}}{{end}}</p>
 </footer>
 {{end}}

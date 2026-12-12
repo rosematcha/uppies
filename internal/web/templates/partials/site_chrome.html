@@ -1,5 +1,15 @@
 {{define "powered-by"}}powered by <a href="https://github.com/schmayterling/uppies">uppies</a>.{{end}}
 
+{{define "reload-head"}}{{if not .ReloadPaused}}<meta http-equiv="refresh" content="60">{{end}}{{end}}
+
+{{define "reload-control" -}}
+{{if .ReloadPaused -}}
+automatic reloads paused. <a href="?refresh=on{{with .TZ}}&amp;tz={{.}}{{end}}">resume automatic reloads</a>.
+{{else -}}
+this page reloads every minute. <a href="?refresh=off{{with .TZ}}&amp;tz={{.}}{{end}}">pause automatic reloads</a>.
+{{end -}}
+{{end}}
+
 {{define "nav-links"}}{{range .}}<a href="{{.URL}}" rel="noopener">{{.Label}}</a>{{end}}{{end}}
 
 {{define "index-site-bar"}}{{$section := .Second}}{{with .First}}
