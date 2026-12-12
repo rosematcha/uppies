@@ -17,6 +17,34 @@ import (
 	"uppies/internal/store"
 )
 
+func TestFirstDelayResumesMonitorCadence(t *testing.T) {
+	lastCheck := time.UnixMilli(100_000)
+	now := lastCheck.Add(5 * time.Second)
+	tests := []struct {
+		name    string
+		tracker health.Tracker
+		want    time.Duration
+	}{
+		{"pending retry", health.Tracker{Status: health.Up, FailStreak: 1}, 15 * time.Second},
+		{"pending retry before first success", health.Tracker{Status: health.Unknown, FailStreak: 1}, 15 * time.Second},
+		{"healthy", health.Tracker{Status: health.Up}, 55 * time.Second},
+		{"confirmed down", health.Tracker{Status: health.Down, FailStreak: 3}, 55 * time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := store.Monitor{
+				IntervalS:      60,
+				RetryIntervalS: 20,
+				LastCheckAtMs:  lastCheck.UnixMilli(),
+				Tracker:        tt.tracker,
+			}
+			if got := firstDelay(m, now); got != tt.want {
+				t.Fatalf("first delay = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCheckOnceFollowsAnOutageFromStartToRecovery(t *testing.T) {
 	ctx := context.Background()
 	var healthy atomic.Bool

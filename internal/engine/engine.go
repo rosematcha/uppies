@@ -138,7 +138,7 @@ func (e *Engine) loop(ctx context.Context, m store.Monitor) {
 // firstDelay is the wait before a loop's first check: the rest of the current
 // interval when the monitor was checked recently, otherwise a short random delay.
 func firstDelay(m store.Monitor, now time.Time) time.Duration {
-	interval := time.Duration(m.IntervalS) * time.Second
+	interval := checkInterval(m)
 	due := time.UnixMilli(m.LastCheckAtMs).Add(interval)
 	if m.LastCheckAtMs > 0 && due.After(now) {
 		return due.Sub(now)
@@ -242,11 +242,14 @@ func (e *Engine) checkOnce(ctx context.Context, m store.Monitor) (store.Monitor,
 
 	m.Tracker = step.Tracker
 	m.LastCheckAtMs = atMs
-	wait := interval
+	return m, checkInterval(m), nil
+}
+
+func checkInterval(m store.Monitor) time.Duration {
 	if m.Tracker.Retrying() {
-		wait = time.Duration(m.RetryIntervalS) * time.Second
+		return time.Duration(m.RetryIntervalS) * time.Second
 	}
-	return m, wait, nil
+	return time.Duration(m.IntervalS) * time.Second
 }
 
 // pushGrace is how late a job may report in before the check fails. It
