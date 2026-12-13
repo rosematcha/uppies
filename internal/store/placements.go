@@ -119,40 +119,44 @@ func (s *Store) SetPageLayout(ctx context.Context, projectID int64, categories [
 				return err
 			}
 		}
-		names := append([]string(nil), categories...)
-		for _, p := range placements {
-			names = append(names, p.Category)
+		return insertLayout(ctx, tx, projectID, categories, placements)
+	})
+}
+
+func insertLayout(ctx context.Context, tx *transaction, projectID int64, categories []string, placements []Placement) error {
+	names := append([]string(nil), categories...)
+	for _, p := range placements {
+		names = append(names, p.Category)
+	}
+	categoryConflict := "on conflict (project_id, name) do nothing"
+	if tx.backend == MariaDB {
+		categoryConflict = "on duplicate key update position = page_categories.position"
+	}
+	position := 0
+	for _, name := range names {
+		if name == "" {
+			continue
 		}
-		categoryConflict := "on conflict (project_id, name) do nothing"
-		if s.Backend() == MariaDB {
-			categoryConflict = "on duplicate key update position = page_categories.position"
+		position++
+		if _, err := tx.ExecContext(ctx,
+			"insert into page_categories (project_id, name, position) values (?, ?, ?) "+categoryConflict,
+			projectID, name, position); err != nil {
+			return err
 		}
-		position := 0
-		for _, name := range names {
-			if name == "" {
-				continue
-			}
-			position++
-			if _, err := tx.ExecContext(ctx,
-				"insert into page_categories (project_id, name, position) values (?, ?, ?) "+categoryConflict,
-				projectID, name, position); err != nil {
-				return err
-			}
-		}
-		for i, p := range placements {
-			_, err := tx.ExecContext(ctx, `
+	}
+	for i, p := range placements {
+		_, err := tx.ExecContext(ctx, `
 				insert into page_monitors (project_id, monitor_id, position, category, display, graph_fill, exclude_from_status)
 				values (?, ?, ?, ?, ?, ?, ?)`,
-				projectID, p.MonitorID, i+1, p.Category, displayOrDefault(p.Display), p.GraphFill, p.ExcludeFromStatus)
-			if isForeignKey(err) {
-				return ErrUnknownMonitor
-			}
-			if err != nil {
-				return err
-			}
+			projectID, p.MonitorID, i+1, p.Category, displayOrDefault(p.Display), p.GraphFill, p.ExcludeFromStatus)
+		if isForeignKey(err) {
+			return ErrUnknownMonitor
 		}
-		return nil
-	})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ErrUnknownMonitor means a monitor reference did not match an available monitor.

@@ -32,7 +32,7 @@ docker compose -f compose.sqlite.yaml exec uppies /uppies reset-password -db /da
 ./uppies reset-password -db uppies.db <username>
 ```
 
-[API reference](API.md) · [Roadmap](ROADMAP.md)
+[Import from Uptime Kuma](docs/kuma-import.md) · [API reference](API.md) · [Roadmap](ROADMAP.md)
 
 ## License
 

@@ -399,29 +399,33 @@ func (s *Store) GroupMembers(ctx context.Context, groupID int64) ([]Monitor, err
 
 // CreateMonitor adds a monitor in the unknown state and returns its id.
 func (s *Store) CreateMonitor(ctx context.Context, m Monitor, nowMs int64) (int64, error) {
-	m.GroupRule = cmp.Or(m.GroupRule, GroupAnyDown)
-	if err := validateMonitor(m); err != nil {
-		return 0, err
-	}
 	err := s.write(ctx, func(tx *transaction) error {
-		err := tx.QueryRowContext(ctx, `
+		return insertMonitor(ctx, tx, &m, nowMs)
+	})
+	return m.ID, err
+}
+
+func insertMonitor(ctx context.Context, tx *transaction, m *Monitor, nowMs int64) error {
+	m.GroupRule = cmp.Or(m.GroupRule, GroupAnyDown)
+	if err := validateMonitor(*m); err != nil {
+		return err
+	}
+	err := tx.QueryRowContext(ctx, `
 			insert into monitors (name, kind, target, keyword, interval_s, timeout_ms, retries,
 				retry_interval_s, recovery_checks, paused, push_token, status_since_ms, created_at_ms, tags,
 				auto_create_incident, auto_resolve_incident, ignore_tls_errors, http_method, accepted_status_codes,
 				http_headers, socks_proxy, dane, group_rule, position)
 			values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (select coalesce(max(position), 0) + 1 from monitors))
 			returning id`,
-			m.Name, m.Kind, m.Target, m.Keyword, m.IntervalS, m.TimeoutMs, m.Retries,
-			m.RetryIntervalS, m.RecoveryChecks, m.Paused, m.PushToken, nowMs, nowMs, m.Tags,
-			cmp.Or(m.AutoCreateIncident, IncidentCreateDraft), cmp.Or(m.AutoResolveIncident, IncidentResolveDrafts),
-			m.IgnoreTLSErrors, cmp.Or(m.HTTPMethod, "GET"), m.AcceptedStatusCodes, m.HTTPHeaders, m.SOCKSProxy, m.DANE,
-			m.GroupRule).Scan(&m.ID)
-		if err != nil {
-			return err
-		}
-		return setGroupMembers(ctx, tx, m)
-	})
-	return m.ID, err
+		m.Name, m.Kind, m.Target, m.Keyword, m.IntervalS, m.TimeoutMs, m.Retries,
+		m.RetryIntervalS, m.RecoveryChecks, m.Paused, m.PushToken, nowMs, nowMs, m.Tags,
+		cmp.Or(m.AutoCreateIncident, IncidentCreateDraft), cmp.Or(m.AutoResolveIncident, IncidentResolveDrafts),
+		m.IgnoreTLSErrors, cmp.Or(m.HTTPMethod, "GET"), m.AcceptedStatusCodes, m.HTTPHeaders, m.SOCKSProxy, m.DANE,
+		m.GroupRule).Scan(&m.ID)
+	if err != nil {
+		return err
+	}
+	return setGroupMembers(ctx, tx, *m)
 }
 
 // MonitorDisplays are the ways a status page can draw a monitor.
