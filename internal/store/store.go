@@ -13,11 +13,19 @@ import (
 // ErrNotFound is returned when a row asked for by id or slug does not exist.
 var ErrNotFound = errors.New("not found")
 
+// ErrStale is returned when a write was based on a monitor state that has changed since.
+var ErrStale = errors.New("the monitor changed since it was read")
+
+// ErrNotLeader is returned when a fenced check is recorded without the leader lease.
+var ErrNotLeader = errors.New("this instance does not hold the leader lease")
+
 // Store is the database handle. It is safe for concurrent use.
 type Store struct {
 	pool   *sql.DB
 	db     queries
 	schema int
+	// fence, when set, is the leader lease holder that RecordCheck requires.
+	fence string
 }
 
 func newStore(pool *sql.DB, backend Backend) *Store {

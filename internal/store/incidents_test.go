@@ -14,7 +14,13 @@ func recordChange(t *testing.T, s *Store, monitorID, atMs int64, change health.C
 		tracker = health.Tracker{Status: health.Down, FailingSinceMs: atMs - 40_000}
 	}
 	step := health.Step{Tracker: tracker, Change: change}
-	err := s.RecordCheck(context.Background(), CheckResult{MonitorID: monitorID, AtMs: atMs, Error: errorText, Step: step})
+	m, err := s.Monitor(context.Background(), monitorID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.RecordCheck(context.Background(), CheckResult{
+		MonitorID: monitorID, AtMs: atMs, PreviousAtMs: m.LastCheckAtMs, Error: errorText, Step: step,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +96,7 @@ func TestPublishedIncidentFollowsConfirmedMonitorTransitions(t *testing.T) {
 	policy := health.Policy{Retries: monitor.Retries, RecoveryChecks: monitor.RecoveryChecks}
 	tracker := health.Tracker{Status: health.Unknown}
 	var incident Incident
+	var previousAtMs int64
 	for i, result := range []struct {
 		ok     bool
 		status string
@@ -107,9 +114,12 @@ func TestPublishedIncidentFollowsConfirmedMonitorTransitions(t *testing.T) {
 		if !result.ok {
 			checkError = "could not connect to private-host.example"
 		}
-		if err := s.RecordCheck(ctx, CheckResult{MonitorID: monitorID, AtMs: atMs, OK: result.ok, Error: checkError, Step: step}); err != nil {
+		if err := s.RecordCheck(ctx, CheckResult{
+			MonitorID: monitorID, AtMs: atMs, PreviousAtMs: previousAtMs, OK: result.ok, Error: checkError, Step: step,
+		}); err != nil {
 			t.Fatal(err)
 		}
+		previousAtMs = atMs
 		tracker = step.Tracker
 		public, err := s.PublishedIncidents(ctx, projectID, 0)
 		if err != nil {

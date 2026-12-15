@@ -60,13 +60,14 @@ func TestRecordCheckTracksAnOutage(t *testing.T) {
 	tracker := health.Tracker{Status: health.Up}
 	failureTimes := []int64{day + 1_000, day + 21_000, day + 41_000, day + 101_000}
 	for i, atMs := range failureTimes {
-		var elapsedMs int64
+		var elapsedMs, previousAtMs int64
 		if i > 0 {
-			elapsedMs = atMs - failureTimes[i-1]
+			previousAtMs = failureTimes[i-1]
+			elapsedMs = atMs - previousAtMs
 		}
 		step := health.Advance(tracker, false, atMs, elapsedMs, policy)
 		err := s.RecordCheck(ctx, CheckResult{
-			MonitorID: monitorID, AtMs: atMs, LatencyMs: 30, Error: "connection refused",
+			MonitorID: monitorID, AtMs: atMs, PreviousAtMs: previousAtMs, LatencyMs: 30, Error: "connection refused",
 			CoveredMs: elapsedMs, Step: step,
 		})
 		if err != nil {
@@ -173,7 +174,7 @@ func TestEventsPageBackwards(t *testing.T) {
 	changes := []health.Change{health.WentDown, health.WentUp, health.WentDown}
 	for i, change := range changes {
 		step := health.Step{Tracker: health.Tracker{Status: health.Up}, Change: change}
-		if err := s.RecordCheck(ctx, CheckResult{MonitorID: monitorID, AtMs: int64(1000 * (i + 1)), Step: step}); err != nil {
+		if err := s.RecordCheck(ctx, CheckResult{MonitorID: monitorID, AtMs: int64(1000 * (i + 1)), PreviousAtMs: int64(1000 * i), Step: step}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -561,11 +562,14 @@ func TestCheckQueriesForTheDetailView(t *testing.T) {
 		{MonitorID: monitorID, AtMs: half + 3, OK: true, LatencyMs: 100},
 		{MonitorID: monitorID, AtMs: 2*half + 1, OK: true, LatencyMs: 200},
 	}
+	var previousAtMs int64
 	for _, c := range checks {
 		c.Step = health.Step{Tracker: health.Tracker{Status: health.Up}}
+		c.PreviousAtMs = previousAtMs
 		if err := s.RecordCheck(ctx, c); err != nil {
 			t.Fatal(err)
 		}
+		previousAtMs = c.AtMs
 	}
 	latencies, err := s.LatenciesSince(ctx, monitorID, 0)
 	if err != nil || !slices.Equal(latencies, []int64{100, 200, 300}) {

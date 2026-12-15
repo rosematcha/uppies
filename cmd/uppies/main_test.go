@@ -34,7 +34,7 @@ func TestRunStopsWhenMonitorLoadingFails(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- run("127.0.0.1:0", store.SQLite, path, "", "", false, nil, slog.Default())
+		done <- run("127.0.0.1:0", store.SQLite, path, "", "", "", false, nil, slog.Default())
 	}()
 	select {
 	case err := <-done:

@@ -126,6 +126,12 @@ func (e *Engine) loop(ctx context.Context, m store.Monitor) {
 			return
 		case errors.Is(err, store.ErrNotFound):
 			return // deleted while the check ran
+		case errors.Is(err, store.ErrStale):
+			// Another instance recorded a check of this monitor, so the state
+			// held here is out of date. A reload reads it again.
+			e.log.Warn("monitor was checked elsewhere", "monitor_id", m.ID)
+			e.Reload()
+			return
 		case err != nil:
 			e.log.Error("record check", "monitor_id", m.ID, "error", err)
 			wait = time.Duration(m.IntervalS) * time.Second
@@ -136,12 +142,17 @@ func (e *Engine) loop(ctx context.Context, m store.Monitor) {
 }
 
 // firstDelay is the wait before a loop's first check: the rest of the current
-// interval when the monitor was checked recently, otherwise a short random delay.
+// interval when the monitor was checked recently, otherwise a short random
+// delay. A monitor that is confirming a failure keeps its retry interval.
 func firstDelay(m store.Monitor, now time.Time) time.Duration {
 	interval := time.Duration(m.IntervalS) * time.Second
+	if m.Tracker.Retrying() {
+		interval = time.Duration(m.RetryIntervalS) * time.Second
+	}
 	due := time.UnixMilli(m.LastCheckAtMs).Add(interval)
 	if m.LastCheckAtMs > 0 && due.After(now) {
-		return due.Sub(now)
+		// A check stamped by a clock that runs ahead never delays the next one past an interval.
+		return min(due.Sub(now), interval)
 	}
 	return rand.N(min(interval, maxStartDelay))
 }
@@ -201,7 +212,9 @@ func (e *Engine) checkOnce(ctx context.Context, m store.Monitor) (store.Monitor,
 		return m, 0, err
 	}
 
-	atMs := time.Now().UnixMilli()
+	// A check is always later than the one before, even when this clock is
+	// behind the one that recorded it. That keeps RecordCheck's stale check exact.
+	atMs := max(time.Now().UnixMilli(), m.LastCheckAtMs+1)
 	var elapsedMs int64
 	if m.LastCheckAtMs > 0 {
 		// A gap longer than two intervals means uppies was not running. That time is not counted.
@@ -215,7 +228,7 @@ func (e *Engine) checkOnce(ctx context.Context, m store.Monitor) (store.Monitor,
 		certExpiresAtMs = result.CertExpiresAt.UnixMilli()
 	}
 	err = e.store.RecordCheck(ctx, store.CheckResult{
-		MonitorID: m.ID, AtMs: atMs, OK: result.OK, LatencyMs: result.Latency.Milliseconds(),
+		MonitorID: m.ID, AtMs: atMs, PreviousAtMs: m.LastCheckAtMs, OK: result.OK, LatencyMs: result.Latency.Milliseconds(),
 		Error: result.Error, CoveredMs: elapsedMs, Step: step, CertExpiresAtMs: certExpiresAtMs,
 	})
 	if err != nil {
@@ -331,16 +344,24 @@ func (e *Engine) warnAboutCertificate(ctx context.Context, m store.Monitor, expi
 	daysLeft := int(expiresAt.Sub(now).Hours() / 24)
 	renewed := daysLeft > certWarningDays[0] && m.CertWarnedDays != 0
 	due := certWarningDue(daysLeft, m.CertWarnedDays)
+	from := m.CertWarnedDays
 	switch {
 	case renewed:
 		m.CertWarnedDays = 0
 	case due != 0:
 		m.CertWarnedDays = due
-		e.sendAlerts(ctx, m, alert.Event{Monitor: m.Name, Target: m.Target, At: now, CertDaysLeft: max(daysLeft, 1)})
 	default:
 		return m, nil
 	}
-	return m, e.store.SetCertWarnedDays(ctx, m.ID, m.CertWarnedDays)
+	// The threshold is saved before the warning goes out, and only by the
+	// instance that saw the previous one, so a warning never goes out twice.
+	if err := e.store.SetCertWarnedDays(ctx, m.ID, from, m.CertWarnedDays); err != nil {
+		return m, err
+	}
+	if due != 0 {
+		e.sendAlerts(ctx, m, alert.Event{Monitor: m.Name, Target: m.Target, At: now, CertDaysLeft: max(daysLeft, 1)})
+	}
+	return m, nil
 }
 
 // sendAlerts delivers a change to the monitor's channels in the background.

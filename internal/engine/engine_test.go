@@ -457,7 +457,7 @@ func TestCheckOnceJudgesAGroupFromItsMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.RecordCheck(ctx, store.CheckResult{
-		MonitorID: memberID, AtMs: 3, OK: true,
+		MonitorID: memberID, AtMs: 3, PreviousAtMs: member.LastCheckAtMs, OK: true,
 		Step: health.Step{Tracker: health.Tracker{Status: health.Up}, Change: health.WentUp},
 	}); err != nil {
 		t.Fatal(err)
@@ -471,5 +471,61 @@ func TestCheckOnceJudgesAGroupFromItsMembers(t *testing.T) {
 	}
 	if len(events) != 1 || events[0].Kind != "monitor_up" || events[0].MonitorID.Int64 != groupID {
 		t.Fatalf("expected a group recovery event, got %+v", events)
+	}
+}
+
+func TestFirstDelayKeepsTheRetryInterval(t *testing.T) {
+	now := time.UnixMilli(1_800_000_000_000)
+	m := store.Monitor{
+		IntervalS: 3600, RetryIntervalS: 10, LastCheckAtMs: now.Add(-4 * time.Second).UnixMilli(),
+		Tracker: health.Tracker{Status: health.Up, FailStreak: 1},
+	}
+	if got := firstDelay(m, now); got != 6*time.Second {
+		t.Fatalf("first delay while confirming a failure = %s, want 6s", got)
+	}
+	// The last check was stamped by a clock an hour ahead.
+	m.LastCheckAtMs = now.Add(time.Hour).UnixMilli()
+	if got := firstDelay(m, now); got != 10*time.Second {
+		t.Fatalf("first delay after a check from a fast clock = %s, want the 10s retry interval", got)
+	}
+}
+
+func TestACheckIsLaterThanTheOneBefore(t *testing.T) {
+	ctx := context.Background()
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer server.Close()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "uppies.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	id, err := st.CreateMonitor(ctx, store.Monitor{
+		Name: "api", Kind: "http", Target: server.URL,
+		IntervalS: 60, TimeoutMs: 2000, RetryIntervalS: 20, RecoveryChecks: 1,
+	}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another instance, whose clock is an hour ahead, recorded the last check.
+	ahead := time.Now().Add(time.Hour).UnixMilli()
+	step := health.Step{Tracker: health.Tracker{Status: health.Up}}
+	if err := st.RecordCheck(ctx, store.CheckResult{MonitorID: id, AtMs: ahead, OK: true, Step: step}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := st.Monitor(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	next, _, err := e.checkOnce(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.LastCheckAtMs != ahead+1 {
+		t.Fatalf("check recorded at %d, want %d", next.LastCheckAtMs, ahead+1)
 	}
 }

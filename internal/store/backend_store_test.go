@@ -122,7 +122,7 @@ func TestDatabaseBackendWorkflow(t *testing.T) {
 			failed := health.Advance(health.Tracker{Status: health.Up}, false, now, 60_000, policy)
 			ok := health.Advance(failed.Tracker, true, now+60_000, 60_000, policy)
 			check(s.RecordCheck(ctx, CheckResult{MonitorID: monitor, AtMs: now, Step: failed, CoveredMs: 60_000}))
-			check(s.RecordCheck(ctx, CheckResult{MonitorID: monitor, AtMs: now + 60_000, OK: true, LatencyMs: 21, Step: ok, CoveredMs: 60_000}))
+			check(s.RecordCheck(ctx, CheckResult{MonitorID: monitor, AtMs: now + 60_000, PreviousAtMs: now, OK: true, LatencyMs: 21, Step: ok, CoveredMs: 60_000}))
 			buckets, err := s.CheckBuckets(ctx, monitor, now, 1_800_000)
 			check(err)
 			if len(buckets) != 1 || buckets[0].Checks != 2 || buckets[0].Failures != 1 || buckets[0].LatencyAvgMs != 21 {

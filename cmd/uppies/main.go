@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"uppies/internal/alert"
 	"uppies/internal/demo"
 	"uppies/internal/engine"
+	"uppies/internal/leader"
 	"uppies/internal/store"
 	"uppies/internal/web"
 )
@@ -24,6 +26,8 @@ import (
 const (
 	shutdownGrace  = 10 * time.Second
 	heartbeatEvery = time.Minute
+	// bumpWait bounds telling the leading instance about an edit.
+	bumpWait = 5 * time.Second
 )
 
 func main() {
@@ -37,6 +41,8 @@ func main() {
 	smtpAddr := flag.String("smtp-addr", "", "host:port of an smtp server for email alerts, for example smtp.example.com:587")
 	smtpFrom := flag.String("smtp-from", "", "sender address for email alerts")
 	demoData := flag.Bool("demo", false, "fill an empty database with demo data that shows every part of the interface")
+	hostname, _ := os.Hostname()
+	instanceName := flag.String("instance-name", hostname, "name of this instance, unique among instances that share a postgres database")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "usage: uppies [flags]\n       uppies reset-password [flags] username\n\n")
 		flag.PrintDefaults()
@@ -50,7 +56,7 @@ func main() {
 		os.Exit(2)
 	}
 	dsn := os.Getenv("UPPIES_DATABASE_URL")
-	if err := run(*addr, store.Backend(*dbBackend), *dbPath, dsn, *heartbeatURL, *demoData, mailer, log); err != nil {
+	if err := run(*addr, store.Backend(*dbBackend), *dbPath, dsn, *heartbeatURL, *instanceName, *demoData, mailer, log); err != nil {
 		log.Error("uppies stopped", "error", err)
 		os.Exit(1)
 	}
@@ -128,7 +134,7 @@ func newMailer(addr, from string) (*alert.Mailer, error) {
 	}, nil
 }
 
-func run(addr string, backend store.Backend, dbPath, dsn, heartbeatURL string, demoData bool, mailer *alert.Mailer, log *slog.Logger) (err error) {
+func run(addr string, backend store.Backend, dbPath, dsn, heartbeatURL, instanceName string, demoData bool, mailer *alert.Mailer, log *slog.Logger) (err error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -152,7 +158,11 @@ func run(addr string, backend store.Backend, dbPath, dsn, heartbeatURL string, d
 	}
 
 	checks := engine.New(st, log, mailer)
-	site, err := web.New(st, log, checks.Reload, mailer)
+	monitorsChanged, runChecks, err := checkRunner(ctx, st, instanceName, heartbeatURL, checks, log)
+	if err != nil {
+		return err
+	}
+	site, err := web.New(st, log, monitorsChanged, mailer)
 	if err != nil {
 		return err
 	}
@@ -173,12 +183,9 @@ func run(addr string, backend store.Backend, dbPath, dsn, heartbeatURL string, d
 	serverDone := make(chan error, 1)
 	go func() {
 		defer stop()
-		engineDone <- checks.Run(ctx)
+		engineDone <- runChecks(ctx)
 	}()
 	go func() { serverDone <- server.ListenAndServe() }()
-	if heartbeatURL != "" {
-		go engine.Heartbeat(ctx, heartbeatURL, heartbeatEvery, log)
-	}
 	log.Info("uppies is running", "addr", addr, "database", st.Backend())
 
 	select {
@@ -190,4 +197,51 @@ func run(addr string, backend store.Backend, dbPath, dsn, heartbeatURL string, d
 	defer cancel()
 	// The engine is waited for so that no check is written while the database closes.
 	return errors.Join(err, server.Shutdown(shutdownCtx), <-engineDone)
+}
+
+// checkRunner returns the hook that tells the checks about edits and the
+// function that runs them. Several instances may share a postgres database,
+// so there the checks run only while this instance holds the leader lease.
+func checkRunner(ctx context.Context, st *store.Store, instanceName, heartbeatURL string, checks *engine.Engine,
+	log *slog.Logger) (monitorsChanged func(), runChecks func(context.Context) error, err error) {
+	work := func(ctx context.Context) error {
+		if heartbeatURL != "" {
+			go engine.Heartbeat(ctx, heartbeatURL, heartbeatEvery, log)
+		}
+		return checks.Run(ctx)
+	}
+	if st.Backend() != store.Postgres {
+		return checks.Reload, work, nil
+	}
+	return lead(ctx, st, instanceName, checks.Reload, work, log)
+}
+
+// lead sets up instances that share a postgres database, so that only the one
+// holding the leader lease runs work. Edits on any instance reach the leader
+// through the database. It returns the edit hook and the runner to use.
+func lead(ctx context.Context, st *store.Store, instanceName string, reload func(), work func(context.Context) error,
+	log *slog.Logger) (monitorsChanged func(), runChecks func(context.Context) error, err error) {
+	if instanceName == "" {
+		return nil, nil, errors.New("-instance-name must be set when the host name cannot be read")
+	}
+	if err := st.PrepareLeader(ctx); err != nil {
+		return nil, nil, fmt.Errorf("prepare the leader lease: %w", err)
+	}
+	// The random part keeps two instances apart even when they share a name.
+	holder := instanceName + "/" + rand.Text()[:8]
+	st.FenceChecks(holder)
+	monitorsChanged = func() {
+		reload()
+		bumpCtx, cancel := context.WithTimeout(context.Background(), bumpWait)
+		defer cancel()
+		if err := st.BumpConfigVersion(bumpCtx); err != nil {
+			log.Error("tell the leading instance about an edit", "error", err)
+		}
+	}
+	leading := leader.New(st, holder, work, reload, log)
+	runChecks = func(ctx context.Context) error {
+		leading.Run(ctx)
+		return nil
+	}
+	return monitorsChanged, runChecks, nil
 }

@@ -21,9 +21,12 @@ func DayStartMs(atMs int64) int64 {
 type CheckResult struct {
 	MonitorID int64
 	AtMs      int64
-	OK        bool
-	LatencyMs int64
-	Error     string
+	// PreviousAtMs is the time of the check this one follows, 0 for the first.
+	// The check is refused with ErrStale when another one was recorded since.
+	PreviousAtMs int64
+	OK           bool
+	LatencyMs    int64
+	Error        string
 	// CoveredMs is the time this check accounts for: the gap since the previous check.
 	CoveredMs int64
 	Step      health.Step
@@ -34,9 +37,15 @@ type CheckResult struct {
 // RecordCheck stores a check, adds it to the day's rollup, updates the
 // monitor's state and, on a confirmed change, appends a timeline event and
 // applies the monitor's incident settings.
-// It returns ErrNotFound when the monitor was deleted while the check ran.
+// It returns ErrNotFound when the monitor was deleted while the check ran,
+// ErrNotLeader when checks are fenced and this instance lost the lease,
+// and ErrStale when another check of the monitor was recorded since
+// r.PreviousAtMs, which happens when two instances both ran it.
 func (s *Store) RecordCheck(ctx context.Context, r CheckResult) error {
 	return s.write(ctx, func(tx *transaction) error {
+		if err := s.checkFence(ctx, tx); err != nil {
+			return err
+		}
 		var name, autoCreate, autoResolve string
 		err := tx.QueryRowContext(ctx, `
 			select name, auto_create_incident, auto_resolve_incident from monitors where id = ?`, r.MonitorID).
@@ -83,19 +92,10 @@ func (s *Store) RecordCheck(ctx context.Context, r CheckResult) error {
 			return err
 		}
 
-		t := r.Step.Tracker
-		changed := r.Step.Change != health.NoChange
-		if _, err := tx.ExecContext(ctx, `
-			update monitors set status = ?, fail_streak = ?, ok_streak = ?, failing_since_ms = ?,
-				last_check_at_ms = ?, last_latency_ms = ?, last_error = ?,
-				status_since_ms = case when ? = 1 then ? else status_since_ms end,
-				cert_expires_at_ms = case when ? = 1 then ? else cert_expires_at_ms end
-			where id = ?`,
-			t.Status, t.FailStreak, t.OKStreak, t.FailingSinceMs, r.AtMs, r.LatencyMs, r.Error,
-			changed, r.AtMs, r.CertExpiresAtMs > 0, r.CertExpiresAtMs, r.MonitorID); err != nil {
+		if err := updateMonitorState(ctx, tx, r); err != nil {
 			return err
 		}
-		if !changed {
+		if r.Step.Change == health.NoChange {
 			return nil
 		}
 
@@ -120,6 +120,32 @@ func (s *Store) RecordCheck(ctx context.Context, r CheckResult) error {
 		}
 		return nil
 	})
+}
+
+// updateMonitorState writes the monitor's new state, unless another check was
+// recorded after the one r follows.
+func updateMonitorState(ctx context.Context, tx *transaction, r CheckResult) error {
+	t := r.Step.Tracker
+	changed := r.Step.Change != health.NoChange
+	res, err := tx.ExecContext(ctx, `
+		update monitors set status = ?, fail_streak = ?, ok_streak = ?, failing_since_ms = ?,
+			last_check_at_ms = ?, last_latency_ms = ?, last_error = ?,
+			status_since_ms = case when ? = 1 then ? else status_since_ms end,
+			cert_expires_at_ms = case when ? = 1 then ? else cert_expires_at_ms end
+		where id = ? and last_check_at_ms = ?`,
+		t.Status, t.FailStreak, t.OKStreak, t.FailingSinceMs, r.AtMs, r.LatencyMs, r.Error,
+		changed, r.AtMs, r.CertExpiresAtMs > 0, r.CertExpiresAtMs, r.MonitorID, r.PreviousAtMs)
+	if err != nil {
+		return err
+	}
+	updated, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if updated == 0 {
+		return ErrStale
+	}
+	return nil
 }
 
 func openMonitorIncidents(ctx context.Context, tx *transaction, monitorName string, r CheckResult, publish bool) error {

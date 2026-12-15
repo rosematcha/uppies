@@ -110,7 +110,11 @@ func TestPublicListRowsUseEachPagesUptimeHistory(t *testing.T) {
 	}
 	record := func(id, atMs, coveredMs, downMs int64, status health.Status) {
 		t.Helper()
-		result := store.CheckResult{MonitorID: id, AtMs: atMs, OK: status == health.Up, CoveredMs: coveredMs,
+		m, err := s.store.Monitor(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := store.CheckResult{MonitorID: id, AtMs: atMs, PreviousAtMs: m.LastCheckAtMs, OK: status == health.Up, CoveredMs: coveredMs,
 			Step: health.Step{Tracker: health.Tracker{Status: status}, DownMs: downMs}}
 		if err := s.store.RecordCheck(ctx, result); err != nil {
 			t.Fatal(err)

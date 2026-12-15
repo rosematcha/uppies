@@ -573,7 +573,10 @@ func (s *Store) RecordPush(ctx context.Context, token string, nowMs int64) error
 	if token == "" {
 		return ErrNotFound
 	}
-	res, err := s.db.ExecContext(ctx, "update monitors set last_push_at_ms = ? where push_token = ?", nowMs, token)
+	// Instances at two sites can store pushes out of order. The latest one wins.
+	res, err := s.db.ExecContext(ctx, `
+		update monitors set last_push_at_ms = case when last_push_at_ms > ? then last_push_at_ms else ? end
+		where push_token = ?`, nowMs, nowMs, token)
 	if err != nil {
 		return err
 	}
@@ -590,8 +593,18 @@ func (s *Store) LastPushAtMs(ctx context.Context, monitorID int64) (int64, error
 	return atMs, err
 }
 
-// SetCertWarnedDays remembers the certificate warning threshold already alerted on.
-func (s *Store) SetCertWarnedDays(ctx context.Context, monitorID int64, days int) error {
-	_, err := s.db.ExecContext(ctx, "update monitors set cert_warned_days = ? where id = ?", days, monitorID)
+// SetCertWarnedDays remembers the certificate warning threshold already
+// alerted on. It returns ErrStale when the stored threshold is no longer
+// from, because another instance already saved it.
+func (s *Store) SetCertWarnedDays(ctx context.Context, monitorID int64, from, days int) error {
+	res, err := s.db.ExecContext(ctx,
+		"update monitors set cert_warned_days = ? where id = ? and cert_warned_days = ?", days, monitorID, from)
+	if err != nil {
+		return err
+	}
+	updated, err := res.RowsAffected()
+	if err == nil && updated == 0 {
+		err = ErrStale
+	}
 	return err
 }

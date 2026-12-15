@@ -190,16 +190,18 @@ func TestMonitorDetailPagesAndBadges(t *testing.T) {
 	}
 	nowMs := time.Now().UnixMilli()
 	tracker := health.Tracker{Status: health.Up}
+	var previousAtMs int64
 	for i, latency := range []int64{80, 120, 100, 4000} {
 		check := store.CheckResult{
-			MonitorID: apiID, AtMs: nowMs - int64(i+1)*60_000, OK: true, LatencyMs: latency, CoveredMs: 60_000,
+			MonitorID: apiID, AtMs: nowMs - int64(i+1)*60_000, PreviousAtMs: previousAtMs, OK: true, LatencyMs: latency, CoveredMs: 60_000,
 			Step: health.Step{Tracker: tracker},
 		}
 		if err := s.store.RecordCheck(ctx, check); err != nil {
 			t.Fatal(err)
 		}
+		previousAtMs = check.AtMs
 	}
-	failed := store.CheckResult{MonitorID: apiID, AtMs: nowMs - 10*60_000, Error: "dial tcp 10.0.0.7:443: refused", CoveredMs: 60_000, Step: health.Step{Tracker: tracker}}
+	failed := store.CheckResult{MonitorID: apiID, AtMs: nowMs - 10*60_000, PreviousAtMs: previousAtMs, Error: "dial tcp 10.0.0.7:443: refused", CoveredMs: 60_000, Step: health.Step{Tracker: tracker}}
 	if err := s.store.RecordCheck(ctx, failed); err != nil {
 		t.Fatal(err)
 	}

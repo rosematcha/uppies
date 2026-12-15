@@ -50,6 +50,8 @@ func OpenBackend(ctx context.Context, backend Backend, path, dsn string) (*Store
 	return s, nil
 }
 
+const idleInTransaction = "idle_in_transaction_session_timeout"
+
 func openConnection(backend Backend, path, dsn string) (*sql.DB, error) {
 	switch backend {
 	case TursoSQLite:
@@ -68,23 +70,7 @@ func openConnection(backend Backend, path, dsn string) (*sql.DB, error) {
 		db.SetMaxOpenConns(1)
 		return db, nil
 	case Postgres, TursoPG:
-		if dsn == "" {
-			return nil, fmt.Errorf("%s requires UPPIES_DATABASE_URL", backend)
-		}
-		cfg, err := pgx.ParseConfig(dsn)
-		if err != nil {
-			return nil, fmt.Errorf("invalid %s connection string in UPPIES_DATABASE_URL", backend)
-		}
-		if backend == TursoPG {
-			// TursoPG supports extended text binds without a Describe round trip.
-			cfg.DefaultQueryExecMode = pgx.QueryExecModeExec
-		}
-		db := stdlib.OpenDB(*cfg)
-		if backend == TursoPG {
-			// A single session avoids snapshot write skew in TursoPG.
-			db.SetMaxOpenConns(1)
-		}
-		return db, nil
+		return openPostgres(backend, dsn)
 	case MariaDB:
 		if dsn == "" {
 			return nil, errors.New("mariadb requires UPPIES_DATABASE_URL")
@@ -104,6 +90,29 @@ func openConnection(backend Backend, path, dsn string) (*sql.DB, error) {
 	default:
 		return nil, fmt.Errorf("unknown database backend %q (use sqlite, postgres, mariadb, turso-sqlite, or tursopg)", backend)
 	}
+}
+
+func openPostgres(backend Backend, dsn string) (*sql.DB, error) {
+	if dsn == "" {
+		return nil, fmt.Errorf("%s requires UPPIES_DATABASE_URL", backend)
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("invalid %s connection string in UPPIES_DATABASE_URL", backend)
+	}
+	if backend == TursoPG {
+		// TursoPG supports extended text binds without a Describe round trip.
+		cfg.DefaultQueryExecMode = pgx.QueryExecModeExec
+	} else if _, set := cfg.RuntimeParams[idleInTransaction]; !set {
+		// A frozen instance must not hold locks that another needs to take over.
+		cfg.RuntimeParams[idleInTransaction] = "10s"
+	}
+	db := stdlib.OpenDB(*cfg)
+	if backend == TursoPG {
+		// A single session avoids snapshot write skew in TursoPG.
+		db.SetMaxOpenConns(1)
+	}
+	return db, nil
 }
 
 // Enable foreign keys on each Turso SQLite connection, including after a reconnect.
