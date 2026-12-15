@@ -50,8 +50,6 @@ func OpenBackend(ctx context.Context, backend Backend, path, dsn string) (*Store
 	return s, nil
 }
 
-const idleInTransaction = "idle_in_transaction_session_timeout"
-
 func openConnection(backend Backend, path, dsn string) (*sql.DB, error) {
 	switch backend {
 	case TursoSQLite:
@@ -103,16 +101,20 @@ func openPostgres(backend Backend, dsn string) (*sql.DB, error) {
 	if backend == TursoPG {
 		// TursoPG supports extended text binds without a Describe round trip.
 		cfg.DefaultQueryExecMode = pgx.QueryExecModeExec
-	} else if _, set := cfg.RuntimeParams[idleInTransaction]; !set {
-		// A frozen instance must not hold locks that another needs to take over.
-		cfg.RuntimeParams[idleInTransaction] = "10s"
-	}
-	db := stdlib.OpenDB(*cfg)
-	if backend == TursoPG {
+		db := stdlib.OpenDB(*cfg)
 		// A single session avoids snapshot write skew in TursoPG.
 		db.SetMaxOpenConns(1)
+		return db, nil
 	}
-	return db, nil
+	return stdlib.OpenDB(*cfg, stdlib.OptionAfterConnect(endIdleTransactions)), nil
+}
+
+// endIdleTransactions makes the server end a transaction left idle for 10
+// seconds, so a frozen instance cannot hold locks another needs to take
+// over. It is set per session because poolers drop startup parameters.
+func endIdleTransactions(ctx context.Context, conn *pgx.Conn) error {
+	_, err := conn.Exec(ctx, "set idle_in_transaction_session_timeout = '10s'")
+	return err
 }
 
 // Enable foreign keys on each Turso SQLite connection, including after a reconnect.
